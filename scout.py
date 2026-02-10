@@ -20,6 +20,8 @@ DEFAULT_CAMERA_INDEX = 0
 DEFAULT_TTS_VOICE = "Samantha"
 DEFAULT_TTS_RATE = 180
 
+GESTURE_DELAY = 0.4  # seconds between gesture movements (nod/shake)
+
 ser = None
 ollama_host = DEFAULT_OLLAMA_HOST
 vision_model = DEFAULT_VISION_MODEL
@@ -92,11 +94,11 @@ def look_slightly_down() -> str:
 def nod_yes() -> str:
     """Nod the camera up and down to indicate 'yes'."""
     send_command("T40")
-    time.sleep(0.4)
+    time.sleep(GESTURE_DELAY)
     send_command("T0")
-    time.sleep(0.4)
+    time.sleep(GESTURE_DELAY)
     send_command("T40")
-    time.sleep(0.4)
+    time.sleep(GESTURE_DELAY)
     send_command("T20")
     return "Nodded yes"
 
@@ -105,11 +107,11 @@ def nod_yes() -> str:
 def shake_no() -> str:
     """Shake the camera left and right to indicate 'no'."""
     send_command("P135")
-    time.sleep(0.4)
+    time.sleep(GESTURE_DELAY)
     send_command("P45")
-    time.sleep(0.4)
+    time.sleep(GESTURE_DELAY)
     send_command("P135")
-    time.sleep(0.4)
+    time.sleep(GESTURE_DELAY)
     send_command("P90")
     return "Shook no"
 
