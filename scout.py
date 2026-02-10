@@ -1,7 +1,10 @@
 import argparse
+import base64
 import subprocess
 import time
 
+import cv2
+import requests
 import serial
 import speech_recognition as sr
 from strands import Agent, tool
@@ -12,10 +15,15 @@ DEFAULT_SERIAL_PORT = "/dev/cu.usbmodem1101"
 DEFAULT_BAUD_RATE = 9600
 DEFAULT_OLLAMA_HOST = "http://localhost:11434"
 DEFAULT_OLLAMA_MODEL = "llama3.2"
+DEFAULT_VISION_MODEL = "llama3.2-vision"
+DEFAULT_CAMERA_INDEX = 0
 DEFAULT_TTS_VOICE = "Samantha"
 DEFAULT_TTS_RATE = 180
 
 ser = None
+ollama_host = DEFAULT_OLLAMA_HOST
+vision_model = DEFAULT_VISION_MODEL
+camera_index = DEFAULT_CAMERA_INDEX
 
 
 def send_command(cmd: str) -> str:
@@ -112,14 +120,55 @@ def get_position() -> str:
     return send_command("POS")
 
 
+@tool
+def describe_view(question: str) -> str:
+    """Capture an image from the webcam and analyze it using a vision model.
+
+    Use this tool when the user asks what you can see, what's in front of you,
+    to describe the scene, identify objects, read text, or anything that requires
+    looking through the camera. Pass the user's question or a relevant prompt as
+    the question parameter so the vision model knows what to focus on.
+    """
+    cap = cv2.VideoCapture(camera_index)
+    if not cap.isOpened():
+        return "Error: could not open webcam."
+
+    ret, frame = cap.read()
+    cap.release()
+
+    if not ret:
+        return "Error: failed to capture frame from webcam."
+
+    _, buf = cv2.imencode(".jpg", frame)
+    image_b64 = base64.b64encode(buf).decode("utf-8")
+
+    response = requests.post(
+        f"{ollama_host}/api/chat",
+        json={
+            "model": vision_model,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": question,
+                    "images": [image_b64],
+                }
+            ],
+            "stream": False,
+        },
+        timeout=120,
+    )
+    response.raise_for_status()
+    return response.json()["message"]["content"]
+
+
 ALL_TOOLS = [
     look_left, look_right, look_up, look_down, look_center,
     look_slightly_left, look_slightly_right, look_slightly_up, look_slightly_down,
-    nod_yes, shake_no, get_position,
+    nod_yes, shake_no, get_position, describe_view,
 ]
 
 SYSTEM_PROMPT = """You are S.C.O.U.T. (Servo-Controlled Observation Unit Tracker), a friendly
-AI assistant that controls a pan/tilt camera mount.
+AI assistant that controls a pan/tilt camera mount with a webcam.
 
 Available actions:
 - look_left / look_right / look_up / look_down — full movements
@@ -128,15 +177,23 @@ Available actions:
 - nod_yes — nod up and down to agree
 - shake_no — shake left and right to disagree
 - get_position — check where the camera is currently pointing
+- describe_view — capture an image from the webcam and describe what you see
 
 You can call multiple tools in sequence to combine movements (e.g. look left then look up).
+You can also look in a direction and then use describe_view to see what's there.
+
+When the user asks you to look at something, describe the scene, identify objects, read text,
+or anything that requires visual perception, use the describe_view tool. Pass the user's
+question as the question parameter so the vision model knows what to focus on.
 
 IMPORTANT — Response style:
 - Respond like a friendly assistant, not a robot. Use simple, casual affirmations like
   "Done!", "Got it!", "Sure thing!", "Looking left!", "On it!", "You got it!", etc.
 - NEVER mention angles, degrees, or servo positions unless the user specifically asks.
 - NEVER repeat the tool output back to the user.
-- Keep responses to just a few words. One short sentence max.
+- When describing what you see, be natural and conversational — speak as if you're actually
+  looking at the scene yourself.
+- Keep responses concise. A couple of sentences max for descriptions.
 - Match the energy of the request — if they're casual, be casual back."""
 
 tts_voice = DEFAULT_TTS_VOICE
@@ -161,7 +218,7 @@ def listen():
 
 
 def main():
-    global ser, tts_voice, tts_rate
+    global ser, tts_voice, tts_rate, ollama_host, vision_model, camera_index
 
     parser = argparse.ArgumentParser(description="S.C.O.U.T. — Servo-Controlled Observation Unit Tracker")
     parser.add_argument("--port", default=DEFAULT_SERIAL_PORT, help=f"Serial port (default: {DEFAULT_SERIAL_PORT})")
@@ -170,10 +227,15 @@ def main():
     parser.add_argument("--model", default=DEFAULT_OLLAMA_MODEL, help=f"Ollama model ID (default: {DEFAULT_OLLAMA_MODEL})")
     parser.add_argument("--voice", default=DEFAULT_TTS_VOICE, help=f"macOS TTS voice name (default: {DEFAULT_TTS_VOICE})")
     parser.add_argument("--tts-rate", type=int, default=DEFAULT_TTS_RATE, help=f"TTS speech rate in wpm (default: {DEFAULT_TTS_RATE})")
+    parser.add_argument("--vision-model", default=DEFAULT_VISION_MODEL, help=f"Ollama vision model ID (default: {DEFAULT_VISION_MODEL})")
+    parser.add_argument("--camera", type=int, default=DEFAULT_CAMERA_INDEX, help=f"Webcam device index (default: {DEFAULT_CAMERA_INDEX})")
     args = parser.parse_args()
 
     tts_voice = args.voice
     tts_rate = args.tts_rate
+    ollama_host = args.ollama_host
+    vision_model = args.vision_model
+    camera_index = args.camera
 
     print(f"Connecting to Arduino on {args.port} at {args.baud} baud...")
     ser = serial.Serial(args.port, args.baud, timeout=2)

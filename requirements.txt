@@ -3,3 +3,5 @@ strands-agents-builder
 pyserial
 SpeechRecognition
 pyaudio
+opencv-python
+requests

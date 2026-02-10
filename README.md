@@ -2,13 +2,14 @@
 
 **Servo-Controlled Observation Unit Tracker**
 
-An AI-powered pan/tilt camera mount controlled by voice or text commands, using an Arduino and a local LLM.
+An AI-powered pan/tilt camera mount controlled by voice or text commands, using an Arduino and a local LLM. Features webcam vision support — S.C.O.U.T. can see and describe what's in front of the camera using a local Llama vision model.
 
 ## Hardware
 
 - Arduino (Uno, Nano, etc.)
 - 2x servo motors (pan on pin 9, tilt on pin 10)
 - Pan/tilt bracket or mount
+- USB webcam (for vision features)
 
 ## Setup
 
@@ -31,10 +32,11 @@ brew install portaudio
 pip install -r requirements.txt
 ```
 
-3. Install and run [Ollama](https://ollama.com) with the llama3.2 model:
+3. Install and run [Ollama](https://ollama.com) with the llama3.2 model (and the vision model for webcam support):
 
 ```bash
 ollama pull llama3.2
+ollama pull llama3.2-vision
 ollama serve
 ```
 
@@ -54,6 +56,8 @@ python scout.py
 | `--model`        | `llama3.2`                 | Ollama model ID              |
 | `--voice`        | `Samantha`                 | macOS TTS voice name         |
 | `--tts-rate`     | `180`                      | TTS speech rate (wpm)        |
+| `--vision-model` | `llama3.2-vision`          | Ollama vision model ID       |
+| `--camera`       | `0`                        | Webcam device index          |
 
 Example with custom settings:
 
@@ -69,6 +73,8 @@ Type natural language commands at the `>` prompt:
 - "look slightly left", "look slightly up", etc.
 - "center" or "look center"
 - "nod yes", "shake no"
+- "what do you see?", "describe what's in front of you"
+- "look left and tell me what's there"
 
 ### Voice mode
 
