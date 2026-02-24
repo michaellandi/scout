@@ -75,6 +75,7 @@ Type natural language commands at the `>` prompt:
 - "nod yes", "shake no"
 - "what do you see?", "describe what's in front of you"
 - "look left and tell me what's there"
+- "find my coffee mug", "locate the red ball", "where is the cat?" (uses `locate_object` to scan the room)
 
 ### Voice mode
 
