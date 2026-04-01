@@ -122,28 +122,27 @@ def get_position() -> str:
     return send_command("POS")
 
 
-@tool
-def describe_view(question: str) -> str:
-    """Capture an image from the webcam and analyze it using a vision model.
+def _capture_image_b64() -> str:
+    """Capture an image from the webcam and return it as base64.
 
-    Use this tool when the user asks what you can see, what's in front of you,
-    to describe the scene, identify objects, read text, or anything that requires
-    looking through the camera. Pass the user's question or a relevant prompt as
-    the question parameter so the vision model knows what to focus on.
+    Returns the base64-encoded image, or raises an exception on error.
     """
     cap = cv2.VideoCapture(camera_index)
     if not cap.isOpened():
-        return "Error: could not open webcam."
+        raise RuntimeError("Could not open webcam.")
 
     ret, frame = cap.read()
     cap.release()
 
     if not ret:
-        return "Error: failed to capture frame from webcam."
+        raise RuntimeError("Failed to capture frame from webcam.")
 
     _, buf = cv2.imencode(".jpg", frame)
-    image_b64 = base64.b64encode(buf).decode("utf-8")
+    return base64.b64encode(buf).decode("utf-8")
 
+
+def _query_vision_model(question: str, image_b64: str) -> str:
+    """Query the vision model with a question and image."""
     response = requests.post(
         f"{ollama_host}/api/chat",
         json={
@@ -163,10 +162,86 @@ def describe_view(question: str) -> str:
     return response.json()["message"]["content"]
 
 
+@tool
+def describe_view(question: str) -> str:
+    """Capture an image from the webcam and analyze it using a vision model.
+
+    Use this tool when the user asks what you can see, what's in front of you,
+    to describe the scene, identify objects, read text, or anything that requires
+    looking through the camera. Pass the user's question or a relevant prompt as
+    the question parameter so the vision model knows what to focus on.
+    """
+    try:
+        image_b64 = _capture_image_b64()
+    except RuntimeError as e:
+        return f"Error: {e}"
+    return _query_vision_model(question, image_b64)
+
+
+# Direction configurations for find_object scanning
+# Each tuple is (direction_name, pan_command, tilt_command)
+_SCAN_DIRECTIONS = [
+    ("center", "P90", "T20"),
+    ("left", "P180", "T20"),
+    ("right", "P0", "T20"),
+    ("up", "P90", "T40"),
+    ("down", "P90", "T0"),
+    ("up-left", "P180", "T40"),
+    ("up-right", "P0", "T40"),
+    ("down-left", "P180", "T0"),
+    ("down-right", "P0", "T0"),
+]
+
+SCAN_SETTLE_DELAY = 0.3  # seconds to wait after moving before capturing
+
+
+@tool
+def find_object(object_name: str) -> str:
+    """Scan different directions to find a specific object.
+
+    Use this tool when the user asks you to find, locate, or search for something.
+    The camera will look in multiple directions (center, left, right, up, down, and
+    diagonal positions) and check each view for the specified object.
+
+    Args:
+        object_name: The name of the object to search for (e.g. "red cup", "book", "person").
+
+    Returns:
+        A message indicating where the object was found, or that it wasn't found.
+    """
+    prompt = (
+        f"Is there a {object_name} visible in this image? "
+        f"Answer with YES or NO first, then briefly explain what you see."
+    )
+
+    for direction_name, pan_cmd, tilt_cmd in _SCAN_DIRECTIONS:
+        send_command(pan_cmd)
+        send_command(tilt_cmd)
+        time.sleep(SCAN_SETTLE_DELAY)
+
+        try:
+            image_b64 = _capture_image_b64()
+        except RuntimeError as e:
+            return f"Error while scanning {direction_name}: {e}"
+
+        response = _query_vision_model(prompt, image_b64)
+
+        # Check if the response indicates the object was found
+        response_lower = response.lower()
+        if response_lower.startswith("yes"):
+            # Return to center after finding the object
+            return f"Found {object_name} when looking {direction_name}. {response}"
+
+    # Object not found in any direction - return to center
+    send_command("P90")
+    send_command("T20")
+    return f"Could not find {object_name} after scanning all directions."
+
+
 ALL_TOOLS = [
     look_left, look_right, look_up, look_down, look_center,
     look_slightly_left, look_slightly_right, look_slightly_up, look_slightly_down,
-    nod_yes, shake_no, get_position, describe_view,
+    nod_yes, shake_no, get_position, describe_view, find_object,
 ]
 
 SYSTEM_PROMPT = """You are S.C.O.U.T. (Servo-Controlled Observation Unit Tracker), a friendly
@@ -180,6 +255,7 @@ Available actions:
 - shake_no — shake left and right to disagree
 - get_position — check where the camera is currently pointing
 - describe_view — capture an image from the webcam and describe what you see
+- find_object — scan all directions to locate a specific object
 
 You can call multiple tools in sequence to combine movements (e.g. look left then look up).
 You can also look in a direction and then use describe_view to see what's there.
@@ -187,6 +263,10 @@ You can also look in a direction and then use describe_view to see what's there.
 When the user asks you to look at something, describe the scene, identify objects, read text,
 or anything that requires visual perception, use the describe_view tool. Pass the user's
 question as the question parameter so the vision model knows what to focus on.
+
+When the user asks you to find, locate, or search for something, use the find_object tool.
+It will automatically scan multiple directions (center, left, right, up, down, and diagonals)
+and report where the object was found.
 
 IMPORTANT — Response style:
 - Respond like a friendly assistant, not a robot. Use simple, casual affirmations like
