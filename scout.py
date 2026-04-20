@@ -163,10 +163,61 @@ def describe_view(question: str) -> str:
     return response.json()["message"]["content"]
 
 
+@tool
+def locate_object(object_name: str) -> str:
+    """Capture an image from the webcam and locate a specific object in the frame.
+
+    Use this tool when the user asks where something is located in the current view,
+    wants to find a specific object, or needs to know the position of something in
+    the camera's field of view. Pass the name or description of the object to locate.
+    Returns the position of the object in the frame (e.g., left, right, center, top, bottom).
+    """
+    cap = cv2.VideoCapture(camera_index)
+    if not cap.isOpened():
+        return "Error: could not open webcam."
+
+    ret, frame = cap.read()
+    cap.release()
+
+    if not ret:
+        return "Error: failed to capture frame from webcam."
+
+    _, buf = cv2.imencode(".jpg", frame)
+    image_b64 = base64.b64encode(buf).decode("utf-8")
+
+    prompt = f"""Look at this image and locate the following object: {object_name}
+
+If you can see the object, describe its position in the frame using these terms:
+- Horizontal position: left, center-left, center, center-right, or right
+- Vertical position: top, upper, middle, lower, or bottom
+
+For example: "The object is in the center-left of the frame, in the upper portion."
+
+If you cannot find the object in the image, say so clearly."""
+
+    response = requests.post(
+        f"{ollama_host}/api/chat",
+        json={
+            "model": vision_model,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": prompt,
+                    "images": [image_b64],
+                }
+            ],
+            "stream": False,
+        },
+        timeout=120,
+    )
+    response.raise_for_status()
+    return response.json()["message"]["content"]
+
+
 ALL_TOOLS = [
     look_left, look_right, look_up, look_down, look_center,
     look_slightly_left, look_slightly_right, look_slightly_up, look_slightly_down,
-    nod_yes, shake_no, get_position, describe_view,
+    nod_yes, shake_no, get_position, describe_view, locate_object,
 ]
 
 SYSTEM_PROMPT = """You are S.C.O.U.T. (Servo-Controlled Observation Unit Tracker), a friendly
@@ -180,6 +231,7 @@ Available actions:
 - shake_no — shake left and right to disagree
 - get_position — check where the camera is currently pointing
 - describe_view — capture an image from the webcam and describe what you see
+- locate_object — find a specific object in the current view and report its position in the frame
 
 You can call multiple tools in sequence to combine movements (e.g. look left then look up).
 You can also look in a direction and then use describe_view to see what's there.
@@ -187,6 +239,9 @@ You can also look in a direction and then use describe_view to see what's there.
 When the user asks you to look at something, describe the scene, identify objects, read text,
 or anything that requires visual perception, use the describe_view tool. Pass the user's
 question as the question parameter so the vision model knows what to focus on.
+
+When the user asks where something is located in the current view, or wants to find a specific
+object, use the locate_object tool. Pass the object name or description to locate it in the frame.
 
 IMPORTANT — Response style:
 - Respond like a friendly assistant, not a robot. Use simple, casual affirmations like
