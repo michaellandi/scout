@@ -163,10 +163,81 @@ def describe_view(question: str) -> str:
     return response.json()["message"]["content"]
 
 
+@tool
+def locate_object(object_name: str) -> str:
+    """Scan the environment to find a specific object.
+
+    Use this tool when the user asks you to find, locate, or search for something.
+    The camera will systematically scan left/center/right at different tilt angles
+    to search for the object. Returns early if the object is found.
+    """
+    # Scan positions: (pan, tilt, direction_description)
+    # Pan: 0=right, 90=center, 180=left
+    # Tilt: 0=down, 20=center, 40=up
+    scan_positions = [
+        (180, 0, "left-low"),
+        (180, 20, "left-center"),
+        (180, 40, "left-high"),
+        (90, 0, "center-low"),
+        (90, 20, "center"),
+        (90, 40, "center-high"),
+        (0, 0, "right-low"),
+        (0, 20, "right-center"),
+        (0, 40, "right-high"),
+    ]
+
+    for pan, tilt, direction in scan_positions:
+        # Move to scan position
+        send_command(f"P{pan}")
+        send_command(f"T{tilt}")
+        time.sleep(GESTURE_DELAY)
+
+        # Capture and analyze image
+        cap = cv2.VideoCapture(camera_index)
+        if not cap.isOpened():
+            continue
+
+        ret, frame = cap.read()
+        cap.release()
+
+        if not ret:
+            continue
+
+        _, buf = cv2.imencode(".jpg", frame)
+        image_b64 = base64.b64encode(buf).decode("utf-8")
+
+        prompt = f"Is there a {object_name} visible in this image? Answer with just 'yes' or 'no'."
+        response = requests.post(
+            f"{ollama_host}/api/chat",
+            json={
+                "model": vision_model,
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": prompt,
+                        "images": [image_b64],
+                    }
+                ],
+                "stream": False,
+            },
+            timeout=120,
+        )
+        response.raise_for_status()
+        answer = response.json()["message"]["content"].lower()
+
+        if "yes" in answer:
+            return f"Found {object_name} at {direction} position (pan={pan}, tilt={tilt})."
+
+    # Object not found, return to center
+    send_command("P90")
+    send_command("T20")
+    return f"Could not find {object_name} after scanning all positions."
+
+
 ALL_TOOLS = [
     look_left, look_right, look_up, look_down, look_center,
     look_slightly_left, look_slightly_right, look_slightly_up, look_slightly_down,
-    nod_yes, shake_no, get_position, describe_view,
+    nod_yes, shake_no, get_position, describe_view, locate_object,
 ]
 
 SYSTEM_PROMPT = """You are S.C.O.U.T. (Servo-Controlled Observation Unit Tracker), a friendly
@@ -180,6 +251,7 @@ Available actions:
 - shake_no — shake left and right to disagree
 - get_position — check where the camera is currently pointing
 - describe_view — capture an image from the webcam and describe what you see
+- locate_object — scan the environment to find a specific object
 
 You can call multiple tools in sequence to combine movements (e.g. look left then look up).
 You can also look in a direction and then use describe_view to see what's there.
@@ -187,6 +259,9 @@ You can also look in a direction and then use describe_view to see what's there.
 When the user asks you to look at something, describe the scene, identify objects, read text,
 or anything that requires visual perception, use the describe_view tool. Pass the user's
 question as the question parameter so the vision model knows what to focus on.
+
+When the user asks you to find, locate, or search for something, use the locate_object tool.
+It will systematically scan all directions to search for the object.
 
 IMPORTANT — Response style:
 - Respond like a friendly assistant, not a robot. Use simple, casual affirmations like
