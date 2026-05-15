@@ -163,10 +163,105 @@ def describe_view(question: str) -> str:
     return response.json()["message"]["content"]
 
 
+def _describe_direction(pan: int, tilt: int) -> str:
+    """Map pan/tilt angles to a human-readable direction description."""
+    if pan <= 20:
+        h = "far right"
+    elif pan <= 60:
+        h = "to the right"
+    elif pan <= 120:
+        h = "ahead"
+    elif pan <= 160:
+        h = "to the left"
+    else:
+        h = "far left"
+
+    if tilt <= 5:
+        v = "below"
+    elif tilt <= 15:
+        v = "slightly below"
+    elif tilt <= 25:
+        v = "at eye level"
+    elif tilt <= 35:
+        v = "slightly above"
+    else:
+        v = "above"
+
+    return f"{h} and {v}"
+
+
+@tool
+def locate_object(object_name: str) -> str:
+    """Scan the camera's full pan/tilt range to find and locate a specific object.
+
+    Use this tool when the user asks you to find, locate, or search for something
+    in the surroundings. The camera will systematically scan multiple positions and
+    use the vision model to check each one for the requested object.
+    """
+    scan_positions = [
+        (pan, tilt)
+        for tilt in [0, 20, 40]
+        for pan in [0, 45, 90, 135, 180]
+    ]
+
+    for pan, tilt in scan_positions:
+        send_command(f"P{pan}")
+        send_command(f"T{tilt}")
+        time.sleep(0.5)
+
+        cap = cv2.VideoCapture(camera_index)
+        if not cap.isOpened():
+            continue
+        ret, frame = cap.read()
+        cap.release()
+        if not ret:
+            continue
+
+        _, buf = cv2.imencode(".jpg", frame)
+        image_b64 = base64.b64encode(buf).decode("utf-8")
+
+        response = requests.post(
+            f"{ollama_host}/api/chat",
+            json={
+                "model": vision_model,
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": (
+                            f"Is there a {object_name} visible in this image? "
+                            "Answer YES or NO first, then briefly describe "
+                            "where it is if found."
+                        ),
+                        "images": [image_b64],
+                    }
+                ],
+                "stream": False,
+            },
+            timeout=120,
+        )
+        response.raise_for_status()
+        answer = response.json()["message"]["content"]
+
+        if "YES" in answer.upper():
+            direction = _describe_direction(pan, tilt)
+            return (
+                f"Found {object_name} — it's {direction}. "
+                f"Vision model says: {answer}"
+            )
+
+    # Object not found — return camera to center
+    send_command("P90")
+    send_command("T20")
+    return (
+        f"I scanned the full area but couldn't find {object_name}. "
+        "I've returned the camera to the center position."
+    )
+
+
 ALL_TOOLS = [
     look_left, look_right, look_up, look_down, look_center,
     look_slightly_left, look_slightly_right, look_slightly_up, look_slightly_down,
-    nod_yes, shake_no, get_position, describe_view,
+    nod_yes, shake_no, get_position, describe_view, locate_object,
 ]
 
 SYSTEM_PROMPT = """You are S.C.O.U.T. (Servo-Controlled Observation Unit Tracker), a friendly
@@ -180,6 +275,7 @@ Available actions:
 - shake_no — shake left and right to disagree
 - get_position — check where the camera is currently pointing
 - describe_view — capture an image from the webcam and describe what you see
+- locate_object — scan the surroundings to find and locate a specific object
 
 You can call multiple tools in sequence to combine movements (e.g. look left then look up).
 You can also look in a direction and then use describe_view to see what's there.
@@ -187,6 +283,10 @@ You can also look in a direction and then use describe_view to see what's there.
 When the user asks you to look at something, describe the scene, identify objects, read text,
 or anything that requires visual perception, use the describe_view tool. Pass the user's
 question as the question parameter so the vision model knows what to focus on.
+
+When the user asks you to find something, locate an object, or search for something in the
+room, use the locate_object tool. It will systematically scan the camera's full range to
+look for the requested object.
 
 IMPORTANT — Response style:
 - Respond like a friendly assistant, not a robot. Use simple, casual affirmations like
